@@ -1,0 +1,98 @@
+{
+  "name": "safar",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "android:safar": "node scripts/start-android.mjs",
+    "android:setup": "node scripts/setup-android.mjs",
+    "android:studio": "node scripts/start-android.mjs --studio",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "build:web": "expo export --platform web --output-dir .expo/web-preview --max-workers 2",
+    "preview:web": "npm run build:web && node scripts/preview-web.mjs",
+    "typecheck": "tsc --noEmit",
+    "setup:admin": "node scripts/provision-test-admin.mjs",
+    "setup:platform": "node scripts/setup-platform.mjs",
+    "setup:providers": "tsx server/dev/provider-setup.ts",
+    "check:providers": "tsx server/dev/check-providers.ts",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "tsx --env-file=server/.env prisma/seed.ts",
+    "dev:api": "tsx watch --env-file=server/.env server/src/server.ts",
+    "dev:admin": "npm run dev -w @safar/admin",
+    "build:api": "tsup --config server/tsup.config.ts",
+    "build:admin": "npm run build -w @safar/admin",
+    "typecheck:all": "npm run typecheck && npm run typecheck --workspaces --if-present",
+    "test:platform": "vitest run",
+    "infra:up": "docker compose --env-file server/.env up -d postgres redis",
+    "phase1:check": "npm run db:validate && npm run db:generate && npm run typecheck:all && npm run test:platform && npm run build:api",
+    "phase2:check": "npm run phase1:check && npm run build:admin",
+    "phase3:check": "npm run phase1:check && npm run build:admin",
+    "dev:api:local": "tsx --env-file=server/.env server/dev/local.ts"
+  },
+  "dependencies": {
+    "@maplibre/maplibre-react-native": "^11.5.1",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@safar/shared": "*",
+    "@supabase/supabase-js": "^2.119.0",
+    "expo": "~57.0.23",
+    "expo-constants": "~57.0.18",
+    "expo-dev-client": "~57.0.21",
+    "expo-file-system": "~57.0.7",
+    "expo-image-picker": "~57.0.21",
+    "expo-linking": "~57.0.10",
+    "expo-notifications": "~57.0.26",
+    "expo-router": "~57.0.21",
+    "expo-secure-store": "~57.0.4",
+    "expo-sqlite": "~57.0.5",
+    "expo-status-bar": "~57.0.1",
+    "expo-system-ui": "~57.0.4",
+    "expo-web-browser": "~57.0.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.86.3",
+    "react-native-gesture-handler": "~2.32.0",
+    "react-native-reanimated": "4.5.1",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-screens": "~4.26.0",
+    "react-native-url-polyfill": "^4.0.0",
+    "react-native-web": "~0.21.0",
+    "react-native-worklets": "0.10.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3",
+    "@electric-sql/pglite": "0.5.17",
+    "@electric-sql/pglite-socket": "0.2.20",
+    "@types/node": "^24.0.0",
+    "@types/supertest": "^6.0.3",
+    "dotenv": "^17.2.0",
+    "prisma": "7.10.1",
+    "supertest": "^7.1.0",
+    "tsup": "^8.5.0",
+    "tsx": "^4.20.0",
+    "vitest": "5.1.1"
+  },
+  "workspaces": [
+    "server",
+    "admin",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "decode-uri-component": "0.5.1",
+    "@expo/fingerprint": {
+      "minimatch": "11.0.1"
+    },
+    "tsup": {
+      "esbuild": "0.28.2"
+    }
+  }
+}

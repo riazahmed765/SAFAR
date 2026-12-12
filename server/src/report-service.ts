@@ -1,0 +1,94 @@
+import {z} from 'zod';
+import {displayPkr,reportDefinitions,type AdminReport,type ReportKind} from '@safar/shared';
+import type {Database} from './db.js';
+import {AppError} from './errors.js';
+const MAX_ROWS=5000;
+const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(`${v}T00:00:00Z`);return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;},'Invalid date');
+export const reportQuerySchema=z.object({kind:z.enum(Object.keys(reportDefinitions) as [ReportKind,...ReportKind[]]),from:day.optional(),to:day.optional(),driverId:z.uuid().optional(),status:z.string().max(30).optional()}).strict().superRefine((v,c)=>{
+ const definition=reportDefinitions[v.kind];
+ if(v.from&&v.to&&v.from>v.to)c.addIssue({code:'custom',message:'From date must be before To date',path:['from']});
+ if((v.from||v.to)&&!definition.dated)c.addIssue({code:'custom',message:'This is a current snapshot',path:['from']});
+ if(v.status&&!(definition.statuses as readonly string[]).includes(v.status))c.addIssue({code:'custom',message:'Invalid report status',path:['status']});
+ if(v.driverId&&!definition.driver)c.addIssue({code:'custom',message:'Driver filter is not available',path:['driverId']});
+ if(v.kind==='wallet-statement'&&!v.driverId)c.addIssue({code:'custom',message:'Select a driver for a wallet statement',path:['driverId']});
+});
+export function reportDateRange(from?:string,to?:string){return {...(from?{gte:new Date(`${from}T00:00:00+05:00`)}:{}),...(to?{lt:new Date(new Date(`${to}T00:00:00+05:00`).getTime()+86400000)}:{})};}
+const person={id:true,fullName:true,phone:true,email:true} as const;
+const text=(v:unknown)=>v===null||v===undefined||v===''?'—':String(v);
+const date=(v:Date|null)=>v?v.toLocaleString('en-GB',{timeZone:'Asia/Karachi',hour12:false}):'—';
+const name=(u:{fullName:string|null;phone:string|null;email?:string|null}|null)=>u?u.fullName||u.phone||u.email||'Registration pending':'—';
+const money=(v:bigint|null|undefined)=>displayPkr((v??0n).toString());
+const rate=(v:number|null|undefined)=>v==null?'—':`${(v/100).toFixed(2)}%`;
+function checked<T>(rows:T[]){if(rows.length>MAX_ROWS)throw new AppError(413,'REPORT_TOO_LARGE','More than 5,000 rows match. Choose a shorter date range, a driver or a status. No partial report was generated.');return rows;}
+
+export class ReportService{
+ constructor(readonly db:Database){}
+ async generate(actorId:string,body:unknown):Promise<AdminReport>{
+  const input=reportQuerySchema.parse(body),definition=reportDefinitions[input.kind],generatedAt=new Date();
+  const range=reportDateRange(input.from,input.to),dated=input.from||input.to?{createdAt:range}:{},driverId=input.driverId;
+  return this.db.$transaction(async tx=>{
+   const driver=driverId?await tx.driverProfile.findUnique({where:{userId:driverId},select:{user:{select:person}}}):null;
+   if(driverId&&!driver)throw new AppError(404,'NOT_FOUND','Driver not found.');
+   const report:AdminReport={kind:input.kind,title:definition.title,generatedAt:generatedAt.toISOString(),timezone:'Asia/Karachi',filters:[{label:'Period',value:definition.dated?`${input.from||'Beginning'} to ${input.to||'Present'}`:'Current snapshot'},...(driver?[{label:'Driver',value:`${name(driver.user)} · ${driver.user.phone||driver.user.email||driverId}`}]:[]),...(input.status?[{label:'Status',value:input.status}]:[])],columns:[],rows:[],totals:[],notes:[]};
+   const columns=(items:[string,string][])=>{report.columns=items.map(([key,label])=>({key,label}));};
+   const total=(label:string,value:string|number)=>report.totals.push({label,value:String(value)});
+   const driverWhere=driverId?{userId:driverId}:{};
+   if(input.kind==='wallets'){
+    const drivers=checked(await tx.driverProfile.findMany({where:driverWhere,select:{userId:true,status:true,commissionOverrideBps:true,user:{select:{...person,status:true,wallet:{select:{id:true,balancePaise:true}}}}},orderBy:{userId:'asc'},take:MAX_ROWS+1}));
+    const ids=drivers.map(d=>d.userId),policy=await tx.commissionPolicy.findUnique({where:{id:'global'}});
+    const rides=await tx.ride.groupBy({by:['driverId','status'],where:{driverId:{in:ids}},_count:true,_sum:{acceptedFarePaise:true}});
+    const commissions=await tx.walletTransaction.groupBy({by:['walletId'],where:{wallet:{userId:{in:ids}},type:'COMMISSION',direction:'DEBIT'},_sum:{amountPaise:true}});
+    const holds=await tx.withdrawal.groupBy({by:['walletId'],where:{wallet:{userId:{in:ids}},status:{in:['PENDING','PROCESSING']}},_sum:{amountPaise:true}});
+    let balance=0n,gross=0n,fees=0n;
+    columns([['name','Driver'],['phone','Phone'],['verification','Verification'],['account','Account'],['balance','Balance'],['available','Available'],['rate','Commission rate'],['income','Ride income'],['commission','Commission deducted'],['net','Net income'],['completed','Completed rides'],['cancelled','Cancelled rides']]);
+    report.rows=drivers.map(d=>{const mine=rides.filter(r=>r.driverId===d.userId),done=mine.find(r=>r.status==='COMPLETED'),income=done?._sum.acceptedFarePaise??0n,fee=commissions.find(c=>c.walletId===d.user.wallet?.id)?._sum.amountPaise??0n,b=d.user.wallet?.balancePaise??0n,held=holds.find(h=>h.walletId===d.user.wallet?.id)?._sum.amountPaise??0n;balance+=b;gross+=income;fees+=fee;return {name:name(d.user),phone:text(d.user.phone),verification:d.status,account:d.user.status,balance:money(b),available:money(b-held),rate:rate(d.commissionOverrideBps??policy?.rideRateBps??700),income:money(income),commission:money(fee),net:money(income-fee),completed:String(done?._count??0),cancelled:String(mine.find(r=>r.status==='CANCELLED')?._count??0)};});
+    total('Wallet balances',money(balance));total('Completed ride income',money(gross));total('Commission deducted',money(fees));report.notes.push('Current wallet balances and lifetime ride totals. Net income is completed fares less posted commission.');
+   }else if(input.kind==='wallet-statement'){
+    const wallet=await tx.wallet.findUnique({where:{userId:driverId!}});
+    const rows=wallet?checked(await tx.walletTransaction.findMany({where:{walletId:wallet.id,...dated},include:{journal:{select:{creditCorrection:{select:{entryId:true}}}}},orderBy:{sequence:'asc'},take:MAX_ROWS+1})):[];
+    let opening=0n,credits=0n,debits=0n;
+    if(wallet&&input.from){const before=await tx.walletTransaction.groupBy({by:['direction'],where:{walletId:wallet.id,createdAt:{lt:range.gte!}},_sum:{amountPaise:true}});opening=before.reduce((n,r)=>n+(r.direction==='CREDIT'?1n:-1n)*(r._sum.amountPaise??0n),0n);}
+    columns([['date','Date (Pakistan)'],['type','Type'],['credit','Credit'],['debit','Debit'],['balance','Balance after'],['reference','Reference / correction link'],['id','Transaction ID']]);
+    report.rows=rows.map(r=>{if(r.direction==='CREDIT')credits+=r.amountPaise;else debits+=r.amountPaise;return {date:date(r.createdAt),type:r.type,credit:r.direction==='CREDIT'?money(r.amountPaise):'—',debit:r.direction==='DEBIT'?money(r.amountPaise):'—',balance:money(r.balanceAfterPaise),reference:r.reference+(r.journal.creditCorrection?` · Original entry ${r.journal.creditCorrection.entryId}`:''),id:r.id};});
+    total('Opening balance',money(opening));total('Credits',money(credits));total('Debits',money(debits));total('Closing balance',money(opening+credits-debits));report.notes.push('Opening and closing balances refer to the selected period. Corrections are separate postings; original entries remain in history.');
+   }else if(input.kind==='commissions'){
+    const rows=checked(await tx.walletTransaction.findMany({where:{...dated,type:'COMMISSION',direction:'DEBIT',wallet:{userId:{not:null},...(driverId?{userId:driverId}:{})}},select:{id:true,createdAt:true,amountPaise:true,wallet:{select:{user:{select:person}}},ride:{select:{id:true,acceptedFarePaise:true,commissionRateBps:true,paymentMethod:true}}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));
+    let commission=0n,fares=0n;
+    columns([['date','Deducted (Pakistan)'],['name','Driver'],['phone','Phone'],['ride','Ride ID'],['fare','Fare'],['rate','Applied rate'],['commission','Commission'],['payment','Payment']]);
+    report.rows=rows.map(r=>{commission+=r.amountPaise;fares+=r.ride?.acceptedFarePaise??0n;return {date:date(r.createdAt),name:name(r.wallet.user),phone:text(r.wallet.user?.phone),ride:text(r.ride?.id),fare:money(r.ride?.acceptedFarePaise),rate:rate(r.ride?.commissionRateBps),commission:money(r.amountPaise),payment:text(r.ride?.paymentMethod)};});
+    total('Commission collected',money(commission));total('Related fares',money(fares));report.notes.push('Period uses the actual commission posting date. Zero-commission rides have no commission posting.');
+   }else if(input.kind==='rides'){
+    const rows=checked(await tx.ride.findMany({where:{...dated,...(driverId?{driverId}:{}),...(input.status?{status:input.status as 'COMPLETED'}:{})},select:{id:true,createdAt:true,completedAt:true,status:true,pickupLabel:true,dropoffLabel:true,acceptedFarePaise:true,offeredFarePaise:true,commissionPaise:true,cancellationReason:true,driver:{select:person},passenger:{select:person}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));
+    let income=0n,commission=0n;columns([['requested','Requested (Pakistan)'],['driver','Driver'],['passenger','Passenger'],['route','Pickup → destination'],['status','Status'],['fare','Fare'],['commission','Commission'],['completed','Completed (Pakistan)'],['reason','Cancellation reason'],['id','Ride ID']]);
+    report.rows=rows.map(r=>{if(r.status==='COMPLETED'){income+=r.acceptedFarePaise??0n;commission+=r.commissionPaise??0n;}return {requested:date(r.createdAt),driver:name(r.driver),passenger:name(r.passenger),route:`${r.pickupLabel} → ${r.dropoffLabel}`,status:r.status,fare:money(r.acceptedFarePaise??r.offeredFarePaise),commission:r.commissionPaise===null?'—':money(r.commissionPaise),completed:date(r.completedAt),reason:text(r.cancellationReason),id:r.id};});
+    total('Completed rides',rows.filter(r=>r.status==='COMPLETED').length);total('Cancelled rides',rows.filter(r=>r.status==='CANCELLED').length);total('Completed fare income',money(income));total('Commission on completed rides',money(commission));report.notes.push('Period uses ride request date. Income totals include completed rides only.');
+   }else if(input.kind==='top-ups'){
+    const rows=checked(await tx.topUp.findMany({where:{...dated,...(driverId?{wallet:{userId:driverId}}:{}),...(input.status?{status:input.status as 'PENDING'}:{})},select:{id:true,createdAt:true,confirmedAt:true,provider:true,providerReference:true,amountPaise:true,status:true,proofId:true,reviewNote:true,wallet:{select:{user:{select:person}}},reviewer:{select:person}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));
+    const postings=await tx.walletTransaction.findMany({where:{type:'TOPUP',direction:'CREDIT',wallet:{userId:{not:null}},journal:{idempotencyKey:{in:rows.map(r=>`topup-confirm:${r.id}`)}}},select:{amountPaise:true,creditCorrections:true,journal:{select:{idempotencyKey:true}}}});
+    let approved=0n,pending=0n;columns([['date','Requested (Pakistan)'],['name','Driver'],['phone','Phone'],['provider','Method'],['amount','Original amount'],['effective','Effective credited'],['status','Status'],['proof','Screenshot submitted'],['reference','Bank / payment reference'],['reviewer','Reviewed by'],['note','Review note'],['id','Request ID']]);
+    report.rows=rows.map(r=>{const posting=postings.find(p=>p.journal.idempotencyKey===`topup-confirm:${r.id}`),effective=posting?posting.amountPaise+posting.creditCorrections.reduce((n,c)=>n+c.correctedAmountPaise-c.previousAmountPaise,0n):0n;if(r.status==='SUCCEEDED')approved+=effective;if(r.status==='PENDING')pending+=r.amountPaise;return {date:date(r.createdAt),name:name(r.wallet.user),phone:text(r.wallet.user?.phone),provider:r.provider,amount:money(r.amountPaise),effective:money(effective),status:r.status,proof:r.proofId?'Yes':'No',reference:text(r.providerReference),reviewer:name(r.reviewer),note:text(r.reviewNote),id:r.id};});
+    total('Effective approved credits',money(approved));total('Pending amount',money(pending));report.notes.push('Period uses request date. Effective credited amounts include subsequent corrections as of report generation.');
+   }else if(input.kind==='withdrawals'){
+    const rows=checked(await tx.withdrawal.findMany({where:{...dated,...(driverId?{wallet:{userId:driverId}}:{}),...(input.status?{status:input.status as 'PENDING'}:{})},select:{id:true,createdAt:true,paidAt:true,provider:true,providerReference:true,amountPaise:true,status:true,reviewNote:true,wallet:{select:{user:{select:person}}},reviewer:{select:person}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));
+    let paid=0n,held=0n;columns([['date','Requested (Pakistan)'],['name','Driver'],['phone','Phone'],['method','Method'],['amount','Amount'],['status','Status'],['paid','Paid (Pakistan)'],['reference','Payment reference'],['reviewer','Reviewed by'],['note','Review note'],['id','Request ID']]);
+    report.rows=rows.map(r=>{if(r.status==='SUCCEEDED')paid+=r.amountPaise;if(['PENDING','PROCESSING'].includes(r.status))held+=r.amountPaise;return {date:date(r.createdAt),name:name(r.wallet.user),phone:text(r.wallet.user?.phone),method:r.provider,amount:money(r.amountPaise),status:r.status,paid:date(r.paidAt),reference:text(r.providerReference),reviewer:name(r.reviewer),note:text(r.reviewNote),id:r.id};});total('Paid amount',money(paid));total('Reserved amount',money(held));report.notes.push('Period uses request date. Payout account credentials are excluded.');
+   }else if(input.kind==='corrections'){
+    const rows=checked(await tx.walletCreditCorrection.findMany({where:{...dated,...(driverId?{entry:{wallet:{userId:driverId}}}:{})},select:{id:true,createdAt:true,entryId:true,previousAmountPaise:true,correctedAmountPaise:true,reason:true,entry:{select:{wallet:{select:{user:{select:person}}}}}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));
+    let net=0n;columns([['date','Corrected (Pakistan)'],['name','Driver'],['phone','Phone'],['previous','Previous credit'],['corrected','Corrected credit'],['difference','Wallet change'],['reason','Reason'],['original','Original transaction'],['id','Correction ID']]);report.rows=rows.map(r=>{const delta=r.correctedAmountPaise-r.previousAmountPaise;net+=delta;return {date:date(r.createdAt),name:name(r.entry.wallet.user),phone:text(r.entry.wallet.user?.phone),previous:money(r.previousAmountPaise),corrected:money(r.correctedAmountPaise),difference:money(delta),reason:r.reason,original:r.entryId,id:r.id};});total('Net wallet change',money(net));report.notes.push('Each correction is a separate immutable record. Zero corrected credit is a full reversal.');
+   }else if(input.kind==='driver-status'){
+    const rows=checked(await tx.driverProfile.findMany({where:{...driverWhere,...(input.status?{status:input.status as 'PENDING'}:{})},select:{user:{select:{...person,status:true}},status:true,serviceCity:true,serviceAreas:true,rejectionReason:true,submittedAt:true,canReapplyAt:true,vehicle:{select:{category:true,make:true,model:true,plateNumber:true}}},orderBy:{userId:'asc'},take:MAX_ROWS+1}));
+    columns([['name','Driver'],['phone','Phone'],['status','Verification'],['account','Account'],['city','City / areas'],['vehicle','Vehicle'],['submitted','Submitted (Pakistan)'],['reapply','Can reapply (Pakistan)'],['reason','Review reason']]);report.rows=rows.map(r=>({name:name(r.user),phone:text(r.user.phone),status:r.status,account:r.user.status,city:[r.serviceCity,...r.serviceAreas].filter(Boolean).join(' · ')||'—',vehicle:r.vehicle?`${r.vehicle.category} · ${r.vehicle.make} ${r.vehicle.model} · ${r.vehicle.plateNumber}`:'—',submitted:date(r.submittedAt),reapply:date(r.canReapplyAt),reason:text(r.rejectionReason)}));for(const status of ['VERIFIED','PENDING','REJECTED','SUSPENDED'])total(status,rows.filter(r=>r.status===status).length);
+   }else if(input.kind==='profile-requests'){
+    const rows=checked(await tx.profileUpdateRequest.findMany({where:{...dated,...(driverId?{userId:driverId}:{}),...(input.status?{status:input.status as 'PENDING'}:{})},select:{id:true,createdAt:true,fields:true,status:true,reviewedAt:true,reviewNote:true,user:{select:person},reviewer:{select:person}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));columns([['date','Requested (Pakistan)'],['name','Applicant'],['phone','Phone'],['fields','Requested fields'],['status','Status'],['reviewed','Reviewed (Pakistan)'],['reviewer','Reviewed by'],['note','Review note'],['id','Request ID']]);report.rows=rows.map(r=>({date:date(r.createdAt),name:name(r.user),phone:text(r.user.phone),fields:r.fields.join(', '),status:r.status,reviewed:date(r.reviewedAt),reviewer:name(r.reviewer),note:text(r.reviewNote),id:r.id}));report.notes.push('Identity numbers, private photos, and encrypted old/new profile values are excluded.');
+   }else if(input.kind==='accounts'){
+    const rows=checked(await tx.user.findMany({where:input.status?{status:input.status as 'ACTIVE'}:{},select:{...person,roles:true,status:true,createdAt:true},orderBy:{id:'asc'},take:MAX_ROWS+1}));columns([['name','Name'],['phone','Phone'],['email','Email'],['roles','Roles'],['status','Status'],['created','Joined (Pakistan)'],['id','Account ID']]);report.rows=rows.map(r=>({name:name(r),phone:text(r.phone),email:text(r.email),roles:r.roles.join(', '),status:r.status,created:date(r.createdAt),id:r.id}));
+   }else if(input.kind==='commission-changes'){
+    const rows=checked(await tx.commissionRateChange.findMany({where:{...dated,...(driverId?{OR:[{driver:{userId:driverId}},{driverId:null}]}:{})},select:{id:true,createdAt:true,scope:true,oldRateBps:true,newRateBps:true,reason:true,driver:{select:{user:{select:person}}},admin:{select:person}},orderBy:[{createdAt:'asc'},{id:'asc'}],take:MAX_ROWS+1}));columns([['date','Changed (Pakistan)'],['scope','Scope'],['driver','Driver / global'],['old','Previous rate'],['new','New rate'],['admin','Admin'],['reason','Reason'],['id','Change ID']]);report.rows=rows.map(r=>({date:date(r.createdAt),scope:r.scope,driver:r.driver?name(r.driver.user):'Global',old:rate(r.oldRateBps),new:rate(r.newRateBps),admin:name(r.admin),reason:r.reason,id:r.id}));report.notes.push('A selected driver includes global rate changes as well as that driver’s overrides. Accepted rides retain their captured rates.');
+   }
+   report.totals.unshift({label:'Records',value:String(report.rows.length)});
+   report.notes.push('SAFAR shared account records. All dates are Pakistan time; amounts are PKR.');
+   await tx.auditLog.create({data:{actorId,action:'REPORT_GENERATED',entityType:'AdminReport',entityId:input.kind,metadata:{...input,rowCount:report.rows.length}}});
+   return report;
+  },{isolationLevel:'RepeatableRead',timeout:30000,maxWait:10000});
+ }
+}

@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-safar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run setup:platform first}
+      POSTGRES_DB: ${POSTGRES_DB:-safar}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Run setup first}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    ports: ["127.0.0.1:6380:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  migrate:
+    build: { context: ., dockerfile: server/Dockerfile, target: migrate }
+    env_file: server/.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-safar}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-safar}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+  api:
+    build: { context: ., dockerfile: server/Dockerfile, target: runtime }
+    env_file: server/.env
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://${POSTGRES_USER:-safar}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-safar}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  postgres_data:
+  redis_data:

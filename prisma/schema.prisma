@@ -1,0 +1,708 @@
+generator client {
+  provider = "prisma-client"
+  output = "../server/src/generated/prisma"
+  moduleFormat = "esm"
+}
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PASSENGER
+  DRIVER
+  ADMIN
+}
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+  DEACTIVATED
+  SUSPENDED
+}
+enum ClientType {
+  WEB
+  ADMIN_WEB
+  NATIVE
+}
+enum DriverStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+enum DocumentKind {
+  PROFILE_PHOTO
+  CNIC_FRONT
+  CNIC_BACK
+  DRIVING_LICENSE
+  VEHICLE_PHOTO
+  VEHICLE_REGISTRATION
+  BANK_PROOF
+}
+enum ServiceCategory {
+  BIKE
+  MINI
+  CAR_AC
+  CARGO
+  RENT_A_CAR
+}
+enum RideStatus {
+  SEARCHING
+  ACCEPTED
+  ARRIVED
+  STARTED
+  COMPLETED
+  CANCELLED
+}
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  CANCELLED
+}
+enum PaymentMethod {
+  CASH
+  WALLET
+}
+enum WalletKind {
+  USER
+  PLATFORM_REVENUE
+  PAYMENT_CLEARING
+}
+enum LedgerType {
+  TOPUP
+  COMMISSION
+  RIDE_EARNING
+  WITHDRAWAL
+  ADJUSTMENT
+  REFUND
+}
+enum LedgerDirection {
+  CREDIT
+  DEBIT
+}
+enum FinanceStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REJECTED
+}
+enum ProviderName {
+  MOCK
+  EASYPAISA
+  JAZZCASH
+  BANK_TRANSFER
+}
+enum PackageCategory {
+  SCHOOL
+  OFFICE
+  UNIVERSITY
+}
+enum PackageStatus {
+  REQUESTED
+  ACTIVE
+  PAUSED
+  CANCELLED
+  COMPLETED
+}
+enum DailyTripStatus {
+  SCHEDULED
+  PICKED
+  DROPPED
+  ABSENT
+  CANCELLED
+}
+enum InvoiceStatus {
+  UNPAID
+  PAID
+  VOID
+}
+
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  phone String? @unique @db.VarChar(16)
+  contactPhone String? @db.VarChar(16)
+  email String? @unique @db.VarChar(254)
+  supabaseUserId String? @unique @db.Uuid
+  fullName String? @db.VarChar(100)
+  roles Role[] @default([PASSENGER])
+  status UserStatus @default(ACTIVE)
+  locale String @default("en") @db.VarChar(2)
+  phoneVerifiedAt DateTime? @db.Timestamptz(3)
+  profilePhotoId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  profilePhoto Document? @relation("ProfilePhoto", fields: [profilePhotoId], references: [id], onDelete: Restrict)
+  documents Document[] @relation("DocumentOwner")
+  driver DriverProfile?
+  sessions AuthSession[]
+  profileRequests ProfileUpdateRequest[] @relation("ProfileRequester")
+  reviewedProfileRequests ProfileUpdateRequest[] @relation("ProfileReviewer")
+  driverReviews DriverVerification[] @relation("DriverReviewer")
+  passengerRides Ride[] @relation("RidePassenger")
+  drivenRides Ride[] @relation("RideDriver")
+  offers RideOffer[]
+  ratingsGiven Rating[] @relation("RatingAuthor")
+  ratingsReceived Rating[] @relation("RatingRecipient")
+  wallet Wallet?
+  commissionChanges CommissionRateChange[] @relation("CommissionAdmin")
+  auditedActions AuditLog[]
+  packages PickDropPackage[] @relation("PackagePassenger")
+  assignedPackages PickDropPackage[] @relation("PackageDriver")
+  reviewedTopUps TopUp[] @relation("TopUpReviewer")
+  reviewedWithdrawals Withdrawal[] @relation("WithdrawalReviewer")
+  @@index([status, createdAt])
+  @@map("users")
+}
+
+model OtpChallenge {
+  id String @id @default(uuid()) @db.Uuid
+  phone String @db.VarChar(16)
+  requestedRole Role
+  clientType ClientType
+  locale String @db.VarChar(2)
+  codeHash String @db.VarChar(64)
+  eligible Boolean @default(true)
+  attempts Int @default(0)
+  expiresAt DateTime @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  invalidatedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([phone, createdAt])
+  @@index([expiresAt])
+  @@map("otp_challenges")
+}
+
+model AuthSession {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  clientType ClientType
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @db.Timestamptz(3)
+  providerAccessEncrypted String?
+  providerRefreshEncrypted String?
+  providerExpiresAt DateTime? @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+  pushDevices PushDevice[]
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model RefreshToken {
+  id String @id @default(uuid()) @db.Uuid
+  sessionId String @db.Uuid
+  tokenHash String @unique @db.VarChar(64)
+  expiresAt DateTime @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model Document {
+  id String @id @default(uuid()) @db.Uuid
+  ownerId String @db.Uuid
+  kind DocumentKind
+  objectKey String @unique
+  contentType String @db.VarChar(100)
+  sizeBytes Int
+  sha256 String? @db.VarChar(64)
+  uploadedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  owner User @relation("DocumentOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  profiles User[] @relation("ProfilePhoto")
+  driverDocuments DriverDocument[]
+  vehicleDocuments VehicleDocument[]
+  topUps TopUp[]
+  @@index([ownerId, kind])
+  @@map("documents")
+}
+
+model DriverProfile {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  status DriverStatus @default(PENDING)
+  cnicEncrypted String?
+  cnicLast4 String? @db.VarChar(4)
+  licenseEncrypted String?
+  serviceCity String? @db.VarChar(100)
+  serviceAreas String[] @default([])
+  submittedAt DateTime? @db.Timestamptz(3)
+  rejectedAt DateTime? @db.Timestamptz(3)
+  canReapplyAt DateTime? @db.Timestamptz(3)
+  rejectionReason String?
+  commissionOverrideBps Int?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  vehicle Vehicle?
+  documents DriverDocument[]
+  reviews DriverVerification[]
+  presence DriverPresence?
+  commissionChanges CommissionRateChange[]
+  @@index([status, submittedAt])
+  @@index([serviceCity, status])
+  @@map("driver_profiles")
+}
+
+model DriverDocument {
+  driverId String @db.Uuid
+  documentId String @db.Uuid
+  driver DriverProfile @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  @@id([driverId, documentId])
+  @@map("driver_documents")
+}
+
+model Vehicle {
+  id String @id @default(uuid()) @db.Uuid
+  driverId String @unique @db.Uuid
+  category ServiceCategory
+  make String @db.VarChar(60)
+  model String @db.VarChar(60)
+  color String @db.VarChar(40)
+  plateNumber String @unique @db.VarChar(30)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  driver DriverProfile @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  documents VehicleDocument[]
+  @@map("vehicles")
+}
+
+model VehicleDocument {
+  vehicleId String @db.Uuid
+  documentId String @db.Uuid
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  @@id([vehicleId, documentId])
+  @@map("vehicle_documents")
+}
+
+model DriverVerification {
+  id String @id @default(uuid()) @db.Uuid
+  driverId String @db.Uuid
+  reviewedById String @db.Uuid
+  decision DriverStatus
+  reason String?
+  snapshotEncrypted String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  driver DriverProfile @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  reviewedBy User @relation("DriverReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  @@index([driverId, createdAt])
+  @@map("driver_verifications")
+}
+
+model DriverPresence {
+  driverId String @id @db.Uuid
+  isOnline Boolean @default(false)
+  latitude Float?
+  longitude Float?
+  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
+  driver DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  @@index([isOnline, lastSeenAt])
+  @@index([latitude, longitude])
+  @@map("driver_presence")
+}
+
+model ProfileUpdateRequest {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  fields String[]
+  oldValuesEncrypted String
+  newValuesEncrypted String
+  status ReviewStatus @default(PENDING)
+  reviewedById String? @db.Uuid
+  reviewNote String?
+  reviewedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user User @relation("ProfileRequester", fields: [userId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("ProfileReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("profile_update_requests")
+}
+
+model FareSetting {
+  category ServiceCategory @id
+  basePaise BigInt
+  perKmPaise BigInt
+  perMinutePaise BigInt
+  minimumPaise BigInt
+  initialRadiusMeters Int @default(3000)
+  expandedRadiusMeters Int @default(5000)
+  expandAfterSeconds Int @default(30)
+  offerTimeoutSeconds Int @default(45)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@map("fare_settings")
+}
+
+model CommissionPolicy {
+  id String @id @default("global")
+  rideRateBps Int @default(700)
+  packageRateBps Int @default(700)
+  minimumDriverBalancePaise BigInt @default(10000)
+  packageNegotiationAllowed Boolean @default(false)
+  packageMinMonthlyPaise BigInt @default(100000)
+  packageMaxMonthlyPaise BigInt @default(10000000)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@map("commission_policies")
+}
+
+model CommissionRateChange {
+  id String @id @default(uuid()) @db.Uuid
+  scope String @db.VarChar(20)
+  driverId String? @db.Uuid
+  oldRateBps Int
+  newRateBps Int
+  oldOverrideBps Int?
+  newOverrideBps Int?
+  adminId String @db.Uuid
+  reason String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  driver DriverProfile? @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  admin User @relation("CommissionAdmin", fields: [adminId], references: [id], onDelete: Restrict)
+  @@index([driverId, createdAt])
+  @@index([createdAt])
+  @@map("commission_rate_changes")
+}
+
+model Ride {
+  id String @id @default(uuid()) @db.Uuid
+  passengerId String @db.Uuid
+  driverId String? @db.Uuid
+  category ServiceCategory
+  status RideStatus @default(SEARCHING)
+  pickupLabel String
+  pickupLatitude Float
+  pickupLongitude Float
+  dropoffLabel String
+  dropoffLatitude Float
+  dropoffLongitude Float
+  distanceMeters Int
+  durationSeconds Int
+  suggestedFarePaise BigInt
+  offeredFarePaise BigInt
+  acceptedFarePaise BigInt?
+  commissionRateBps Int?
+  commissionPaise BigInt?
+  paymentMethod PaymentMethod @default(CASH)
+  version Int @default(0)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  arrivedAt DateTime? @db.Timestamptz(3)
+  startedAt DateTime? @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancellationReason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  passenger User @relation("RidePassenger", fields: [passengerId], references: [id], onDelete: Restrict)
+  driver User? @relation("RideDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  offers RideOffer[]
+  ratings Rating[]
+  transactions WalletTransaction[]
+  @@index([status, createdAt])
+  @@index([passengerId, createdAt])
+  @@index([driverId, completedAt])
+  @@map("rides")
+}
+
+model RideOffer {
+  id String @id @default(uuid()) @db.Uuid
+  rideId String @db.Uuid
+  driverId String @db.Uuid
+  farePaise BigInt
+  distanceMeters Int
+  etaSeconds Int
+  status OfferStatus @default(PENDING)
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Restrict)
+  driver User @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  @@unique([rideId, driverId])
+  @@index([status, expiresAt])
+  @@index([driverId, status])
+  @@map("ride_offers")
+}
+
+model Rating {
+  id String @id @default(uuid()) @db.Uuid
+  rideId String @db.Uuid
+  authorId String @db.Uuid
+  recipientId String @db.Uuid
+  score Int
+  comment String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Restrict)
+  author User @relation("RatingAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  recipient User @relation("RatingRecipient", fields: [recipientId], references: [id], onDelete: Restrict)
+  @@unique([rideId, authorId])
+  @@index([recipientId, createdAt])
+  @@map("ratings")
+}
+
+model Wallet {
+  id String @id @default(uuid()) @db.Uuid
+  userId String? @unique @db.Uuid
+  systemKey String? @unique
+  kind WalletKind @default(USER)
+  currency String @default("PKR") @db.VarChar(3)
+  balancePaise BigInt @default(0)
+  version Int @default(0)
+  rechargeCycle Int @default(0)
+  rechargeBasePaise BigInt @default(0)
+  rechargeUsedPaise BigInt @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+  transactions WalletTransaction[]
+  topUps TopUp[]
+  withdrawals Withdrawal[]
+  notifications WalletNotification[]
+  @@map("wallets")
+}
+
+model WalletNotification {
+  id String @id @default(uuid()) @db.Uuid
+  walletId String @db.Uuid
+  eventKey String @unique
+  kind String @db.VarChar(40)
+  title String
+  message String
+  readAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  deliveries PushDelivery[]
+  @@index([walletId, createdAt])
+  @@map("wallet_notifications")
+}
+
+model PushDevice {
+  id String @id @default(uuid()) @db.Uuid
+  sessionId String @db.Uuid
+  tokenHash String @unique @db.VarChar(64)
+  tokenEncrypted String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
+  @@map("push_devices")
+}
+
+model PushDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  notificationId String @db.Uuid
+  deviceId String @db.Uuid
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  status String @default("PENDING") @db.VarChar(20)
+  ticketId String?
+  notification WalletNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  device PushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  @@unique([notificationId, deviceId])
+  @@index([status, nextAttemptAt])
+  @@map("push_deliveries")
+}
+
+model LedgerJournal {
+  id String @id @default(uuid()) @db.Uuid
+  idempotencyKey String @unique
+  requestHash String @default("legacy") @db.VarChar(64)
+  reference String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  transactions WalletTransaction[]
+  creditCorrection WalletCreditCorrection?
+  @@map("ledger_journals")
+}
+
+model WalletTransaction {
+  id String @id @default(uuid()) @db.Uuid
+  sequence BigInt @unique(map: "wallet_transaction_sequence") @default(autoincrement())
+  walletId String @db.Uuid
+  journalId String @db.Uuid
+  type LedgerType
+  direction LedgerDirection
+  amountPaise BigInt
+  balanceAfterPaise BigInt
+  rideId String? @db.Uuid
+  reference String
+  status FinanceStatus @default(SUCCEEDED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  journal LedgerJournal @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  ride Ride? @relation(fields: [rideId], references: [id], onDelete: Restrict)
+  creditCorrections WalletCreditCorrection[]
+  @@index([walletId, createdAt])
+  @@index([walletId, sequence], map: "wallet_sequence")
+  @@index([rideId])
+  @@index([type, createdAt])
+  @@map("wallet_transactions")
+}
+
+model WalletCreditCorrection {
+  id String @id @default(uuid()) @db.Uuid
+  entryId String @db.Uuid
+  journalId String @unique @db.Uuid
+  previousAmountPaise BigInt
+  correctedAmountPaise BigInt
+  reason String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  entry WalletTransaction @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  journal LedgerJournal @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  @@index([entryId, createdAt])
+  @@map("wallet_credit_corrections")
+}
+
+model TopUp {
+  id String @id @default(uuid()) @db.Uuid
+  walletId String @db.Uuid
+  provider ProviderName
+  providerReference String? @unique
+  idempotencyKey String @unique
+  requestHash String @default("legacy") @db.VarChar(64)
+  amountPaise BigInt
+  status FinanceStatus @default(PENDING)
+  proofId String? @db.Uuid
+  reviewedById String? @db.Uuid
+  reviewNote String?
+  confirmedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  proof Document? @relation(fields: [proofId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("TopUpReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  @@index([walletId, createdAt])
+  @@index([status, createdAt])
+  @@map("top_ups")
+}
+
+model Withdrawal {
+  id String @id @default(uuid()) @db.Uuid
+  walletId String @db.Uuid
+  provider ProviderName
+  payoutAccountEncrypted String
+  providerReference String? @unique
+  idempotencyKey String @unique
+  requestHash String @default("legacy") @db.VarChar(64)
+  amountPaise BigInt
+  status FinanceStatus @default(PENDING)
+  reviewedById String? @db.Uuid
+  reviewNote String?
+  paidAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  reviewer User? @relation("WithdrawalReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  @@index([walletId, createdAt])
+  @@index([status, createdAt])
+  @@map("withdrawals")
+}
+
+model PickDropPackage {
+  id String @id @default(uuid()) @db.Uuid
+  passengerId String @db.Uuid
+  driverId String? @db.Uuid
+  category PackageCategory
+  status PackageStatus @default(REQUESTED)
+  institution String
+  pickup Json
+  destination Json
+  pickupTime String @db.VarChar(5)
+  dropoffTime String @db.VarChar(5)
+  daysOfWeek Int[]
+  timezone String @default("Asia/Karachi")
+  startsOn DateTime @db.Date
+  endsOn DateTime? @db.Date
+  monthlyPricePaise BigInt
+  commissionRateBps Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  passenger User @relation("PackagePassenger", fields: [passengerId], references: [id], onDelete: Restrict)
+  driver User? @relation("PackageDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  pauses PackagePause[]
+  trips DailyTrip[]
+  invoices Invoice[]
+  @@index([status, startsOn])
+  @@index([passengerId, status])
+  @@index([driverId, status])
+  @@map("pick_drop_packages")
+}
+
+model PackagePause {
+  id String @id @default(uuid()) @db.Uuid
+  packageId String @db.Uuid
+  startsOn DateTime @db.Date
+  endsOn DateTime @db.Date
+  reason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  package PickDropPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  @@index([packageId, startsOn, endsOn])
+  @@map("package_pauses")
+}
+
+model DailyTrip {
+  id String @id @default(uuid()) @db.Uuid
+  packageId String @db.Uuid
+  serviceDate DateTime @db.Date
+  status DailyTripStatus @default(SCHEDULED)
+  pickedAt DateTime? @db.Timestamptz(3)
+  droppedAt DateTime? @db.Timestamptz(3)
+  note String?
+  package PickDropPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  @@unique([packageId, serviceDate])
+  @@index([serviceDate, status])
+  @@map("daily_trips")
+}
+
+model Invoice {
+  id String @id @default(uuid()) @db.Uuid
+  packageId String @db.Uuid
+  periodStart DateTime @db.Date
+  periodEnd DateTime @db.Date
+  amountPaise BigInt
+  commissionRateBps Int
+  commissionPaise BigInt
+  status InvoiceStatus @default(UNPAID)
+  paymentMethod PaymentMethod?
+  paidAt DateTime? @db.Timestamptz(3)
+  paymentReference String? @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  package PickDropPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  @@unique([packageId, periodStart])
+  @@index([status, periodStart])
+  @@map("invoices")
+}
+
+model AuditLog {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String? @db.Uuid
+  action String @db.VarChar(80)
+  entityType String @db.VarChar(80)
+  entityId String?
+  metadata Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model RateLimitBucket {
+  key String @id @db.VarChar(160)
+  count Int
+  expiresAt DateTime @db.Timestamptz(3)
+  @@index([expiresAt])
+  @@map("rate_limit_buckets")
+}

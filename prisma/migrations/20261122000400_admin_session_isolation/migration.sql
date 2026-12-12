@@ -1,0 +1,1 @@
+ALTER TYPE "ClientType" ADD VALUE 'ADMIN_WEB';

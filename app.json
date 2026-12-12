@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "SAFAR",
+    "slug": "safar",
+    "scheme": "safar",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "@maplibre/maplibre-react-native",
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SAFAR uses your photos to submit driver verification documents.",
+          "cameraPermission": "SAFAR uses your camera to take driver verification photos.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "wallet",
+          "color": "#117554"
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "pk.safar.rides",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "SAFAR uses your phone GPS to set your pickup point."
+      }
+    },
+    "android": {
+      "package": "pk.safar.rides",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "com.google.android.gms.permission.AD_ID"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#F4F5EF"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/images/safar-logo.png"
+    },
+    "experiments": {
+      "typedRoutes": true
+    },
+    "icon": "./assets/images/safar-logo.png"
+  }
+}
