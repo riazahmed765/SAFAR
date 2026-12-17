@@ -20,8 +20,14 @@ describe('authentication security', () => {
     expect(hashToken('a')).not.toEqual(hashToken('b'));
   });
   it('refuses mock OTP and insecure browser origins in production', () => {
-    expect(() => loadConfig({ ...config, NODE_ENV: 'production', CORS_ORIGINS: 'https://admin.safar.example' } as never)).toThrow('Mock OTP');
-    expect(() => loadConfig({ ...config, CORS_ORIGINS: '*' } as never)).toThrow('CORS_ORIGINS');
+    const productionEnv = {
+      NODE_ENV: 'production', DATABASE_URL: config.DATABASE_URL, REDIS_URL: config.REDIS_URL,
+      JWT_SECRET: config.JWT_SECRET, OTP_HASH_SECRET: config.OTP_HASH_SECRET,
+      DATA_ENCRYPTION_KEY: config.DATA_ENCRYPTION_KEY, OTP_PROVIDER: 'mock',
+      CORS_ORIGINS: 'https://admin.safar.example',
+    };
+    expect(() => loadConfig(productionEnv)).toThrow('Mock OTP');
+    expect(() => loadConfig({ ...productionEnv, NODE_ENV: 'test', CORS_ORIGINS: '*' })).toThrow('CORS_ORIGINS');
   });
   it('fails closed when Redis rate limiting is unavailable', async () => {
     const redis = { eval: async () => { throw new Error('offline'); } } as unknown as Redis;

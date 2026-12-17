@@ -7,16 +7,18 @@ import {AuthService} from '../src/auth-service.js';
 import {MockOtpProvider} from '../src/otp-provider.js';
 import {changeAccountStatus} from '../src/account-controls.js';
 import {createApp} from '../src/app.js';
+import {FinanceService} from '../src/finance-service.js';
 
 let f:Awaited<ReturnType<typeof createTestDatabase>>,auth:AuthService,adminId:string,memberId:string,access:string,refresh:string;
 beforeAll(async()=>{f=await createTestDatabase();});afterAll(async()=>{await f?.close();});afterEach(()=>vi.unstubAllGlobals());
 beforeEach(async()=>{
  await f.db.$executeRawUnsafe('TRUNCATE users,otp_challenges CASCADE');
  auth=new AuthService(f.db,testConfig(f.url),new TestRateLimiter(),new MockOtpProvider());
- const admin=await f.db.user.create({data:{roles:['ADMIN'],fullName:'Test admin'}});adminId=admin.id;
+ const admin=await f.db.user.create({data:{roles:['ADMIN'],fullName:'Test admin',phone:'+923000000090'}});adminId=admin.id;
  const challenge=await auth.requestOtp({phone:'+923000000091',role:'DRIVER',client:'NATIVE',locale:'en'},'test');
  const login=await auth.verifyOtp(challenge.challengeId,challenge.developmentCode!,'test');memberId=login.user.id;access=login.accessToken;refresh=login.refreshToken;
- await f.db.wallet.create({data:{userId:memberId,balancePaise:300000n}});
+ const finance=new FinanceService(f.db,testConfig(f.url));
+ await finance.adjustment(adminId,memberId,{amountPaise:'300000',direction:'CREDIT',reason:'Development test fixture balance',idempotencyKey:randomUUID()});
  const driver=await f.db.driverProfile.update({where:{userId:memberId},data:{status:'VERIFIED',commissionOverrideBps:900}});
  await f.db.driverPresence.create({data:{driverId:driver.id,isOnline:true}});
 });

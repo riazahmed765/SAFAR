@@ -8,6 +8,8 @@ SAFAR is the existing Expo passenger/driver app in `D:\React\SAFAR`. Its new sha
 
 The admin panel now uses the **existing SAFAR admin email/password**, including `admin@safar.test`. Open **Admin Panel** from SAFAR or visit [the local panel](http://127.0.0.1:3000/). A currently signed-in SAFAR admin can open it through the app without entering credentials again. Otherwise enter the existing password directly in the panel; there is no new password or email confirmation step. See [unified admin identity and security](docs/ADMIN_SECURITY.md).
 
+Play Store release is not submitted yet. The package is `pk.safar.rides`. A signed AAB exists locally, but it embeds a localhost API fallback and must not be uploaded. Production API deployment, public privacy-policy and account-deletion pages, signing-key verification and Play Console setup remain outstanding. A listing draft, Data Safety worksheet and release checklist are in [Play Store release pack](docs/PLAY_STORE_RELEASE.md). The privacy policy page is a draft until the operator fills its marked company/contact/retention fields and hosts it publicly.
+
 Real SMS/storage account steps, the local credential-entry helper and connection checks are in [PROVIDER_SETUP.md](docs/PROVIDER_SETUP.md). Run `npm run setup:providers`; the account owner must create the missing provider account/keys. No secrets belong in chat.
 
 ## Phase 3: driver wallets and admin finance
